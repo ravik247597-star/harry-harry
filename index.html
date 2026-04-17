@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Impossible Ninja Runner</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body { background: #000; overflow: hidden; touch-action: none; font-family: 'Arial Black', sans-serif; }
+        canvas { display: block; }
+        .ui {
+            position: absolute; top: 15px; left: 15px; color: #ff0055;
+            font-size: 22px; text-shadow: 0 0 10px #000; pointer-events: none;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="ui">
+        SCORE: <span id="s">0</span> | BEST: <span id="b">0</span>
+    </div>
+
+    <canvas id="canvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById("canvas");
+        const ctx = canvas.getContext("2d");
+        
+        let w, h, groundY;
+        function resize() {
+            w = canvas.width = window.innerWidth;
+            h = canvas.height = window.innerHeight;
+            groundY = h - 60;
+        }
+        window.addEventListener('resize', resize);
+        resize();
+
+        // --- Multi-Sound Engine ---
+        const audio = new (window.AudioContext || window.webkitAudioContext)();
+        function play(f, t, d, v = 0.1) {
+            if (audio.state === 'suspended') audio.resume();
+            const o = audio.createOscillator(), g = audio.createGain();
+            o.type = t; o.frequency.setValueAtTime(f, audio.currentTime);
+            o.connect(g); g.connect(audio.destination);
+            g.gain.setValueAtTime(v, audio.currentTime);
+            g.gain.exponentialRampToValueAtTime(0.0001, audio.currentTime + d);
+            o.start(); o.stop(audio.currentTime + d);
+        }
+
+        // Background Music Loop
+        setInterval(() => {
+            if (!isOver && score > 0) play(60, 'sine', 0.5, 0.05); // Low Bass Beat
+        }, 500);
+
+        let score = 0, speed = 9, isOver = false, frame = 0;
+        let best = localStorage.getItem("godBest") || 0;
+        document.getElementById("b").innerText = best;
+
+        const p = {
+            x: 50, y: 0, w: 40, h: 60,
+            dy: 0, grav: 1.0, jump: 17,
+            jumps: 0, angle: 0, anim: 0
+        };
+
+        const obs = [];
+
+        function action(e) {
+            if (e) e.preventDefault();
+            if (isOver) return location.reload();
+            
+            if (p.jumps < 2) {
+                p.dy = -p.jump;
+                p.jumps++;
+                play(300 + (p.jumps * 200), 'triangle', 0.2);
+            }
+        }
+
+        window.addEventListener("touchstart", action, {passive: false});
+        window.addEventListener("mousedown", action);
+
+        function update() {
+            if (isOver) return;
+
+            frame++;
+            score += 0.2;
+            speed += 0.005; // Extremely fast acceleration
+
+            // Physics
+            p.dy += p.grav;
+            p.y += p.dy;
+
+            if (p.y + p.h > groundY) {
+                p.y = groundY - p.h;
+                p.dy = 0;
+                p.jumps = 0;
+                p.anim += 0.3;
+            }
+
+            // Faster Spawning for high difficulty
+            let spawnRate = Math.max(18, 60 - Math.floor(score/8));
+            if (frame % spawnRate === 0) {
+                let type = Math.random();
+                obs.push({
+                    x: w, 
+                    y: type > 0.6 ? groundY - 130 : groundY - 50,
+                    w: 30, h: type > 0.6 ? 30 : 50,
+                    c: type > 0.6 ? "#0ff" : "#f05"
+                });
+            }
+
+            for (let i = obs.length - 1; i >= 0; i--) {
+                obs[i].x -= speed;
+                // Perfect Hitbox Collision
+                if (p.x < obs[i].x + obs[i].w - 5 && p.x + p.w - 5 > obs[i].x &&
+                    p.y < obs[i].y + obs[i].h - 5 && p.y + p.h - 5 > obs[i].y) {
+                    gameOver();
+                }
+                if (obs[i].x < -50) obs.splice(i, 1);
+            }
+
+            document.getElementById("s").innerText = Math.floor(score);
+        }
+
+        function draw() {
+            // Glitch effect on high score
+            ctx.fillStyle = (score > 100 && frame % 10 < 1) ? "#300" : "#000";
+            ctx.fillRect(0, 0, w, h);
+
+            // Ground
+            ctx.fillStyle = "#111";
+            ctx.fillRect(0, groundY, w, h - groundY);
+            ctx.strokeStyle = score > 100 ? "#f00" : "#0f5";
+            ctx.lineWidth = 4;
+            ctx.strokeRect(0, groundY, w, 2);
+
+            // Ninja Character
+            ctx.save();
+            ctx.translate(p.x + p.w/2, p.y + p.h/2);
+            ctx.fillStyle = "#fff";
+            
+            // Body & Head
+            ctx.fillRect(-12, -20, 24, 35);
+            ctx.beginPath(); ctx.arc(0, -32, 11, 0, Math.PI*2); ctx.fill();
+
+            // Animated Legs
+            ctx.strokeStyle = "#fff"; ctx.lineWidth = 5;
+            if (p.jumps === 0) {
+                let s = Math.sin(p.anim) * 15;
+                ctx.beginPath(); ctx.moveTo(-8, 15); ctx.lineTo(-12, 15 + s); ctx.stroke();
+                ctx.beginPath(); ctx.moveTo(8, 15); ctx.lineTo(12, 15 - s); ctx.stroke();
+            } else {
+                ctx.beginPath(); ctx.moveTo(-8, 10); ctx.lineTo(-18, 0); ctx.stroke();
+                ctx.beginPath(); ctx.moveTo(8, 10); ctx.lineTo(18, 0); ctx.stroke();
+            }
+            ctx.restore();
+
+            // Obstacles with Glow
+            obs.forEach(o => {
+                ctx.shadowBlur = 15; ctx.shadowColor = o.c;
+                ctx.fillStyle = o.c;
+                ctx.fillRect(o.x, o.y, o.w, o.h);
+                ctx.shadowBlur = 0;
+            });
+        }
+
+        function gameOver() {
+            isOver = true;
+            play(100, 'sawtooth', 0.6, 0.2);
+            if (Math.floor(score) > best) localStorage.setItem("godBest", Math.floor(score));
+            
+            ctx.fillStyle = "rgba(0,0,0,0.9)";
+            ctx.fillRect(0, 0, w, h);
+            ctx.fillStyle = "#ff0000";
+            ctx.textAlign = "center";
+            ctx.font = "bold 45px sans-serif";
+            ctx.fillText("YOU FAILED", w/2, h/2);
+            ctx.fillStyle = "#fff";
+            ctx.font = "20px sans-serif";
+            ctx.fillText("Score: " + Math.floor(score), w/2, h/2 + 50);
+            ctx.fillText("Tap to Retry", w/2, h/2 + 90);
+        }
+
+        function loop() {
+            update(); draw();
+            requestAnimationFrame(loop);
+        }
+        loop();
+    </script>
+</body>
+</html>
